@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { AddProductModal } from "./AddProduct";
 import { PettyCashManager } from "./PettyCashManager";
-import { supabase } from "./supabaseClient";
 import type { Product } from "./AddProduct";
 
 interface CartItem extends Product {
@@ -33,11 +32,175 @@ interface CashierAccount {
   pin: string;
 }
 
+// ---- LOCAL STORAGE HELPERS (temporary replacement for Supabase) ----
+const ORDERS_STORAGE_KEY = "campusplus_orders";
+const PRODUCTS_STORAGE_KEY = "campusplus_products";
+
+// ---- DEFAULT PRODUCTS (galing sa Campus+ Cafe Menu) ----
+// Ginamit ang Date.now()-based unique ids sa pamamagitan ng fixed offsets
+// para hindi mag-clash sa mga bagong products na idadagdag ng user later.
+let _seedId = 1;
+const nextSeedId = () => _seedId++;
+
+const DEFAULT_PRODUCTS: Product[] = [
+  // ---------------- RICE & SALAD (Food) ----------------
+  { id: nextSeedId(), name: "Chicken & Fries", price: 109, category: "Food", variants: ["Sisig", "Cheese", "Teriyaki"] },
+  { id: nextSeedId(), name: "Chicken Java Rice", price: 99, category: "Food", variants: ["Sisig", "Cheese", "Teriyaki"] },
+  { id: nextSeedId(), name: "Filipino Style Spaghetti", price: 129, category: "Food" },
+  { id: nextSeedId(), name: "Carbonara", price: 159, category: "Food" },
+  { id: nextSeedId(), name: "Pesto", price: 149, category: "Food" },
+  { id: nextSeedId(), name: "Salad", price: 129, category: "Food", variants: ["Greek", "Honey Mustard", "Roasted Sesame"] },
+
+  // ---------------- SANDWICH (Food) ----------------
+  { id: nextSeedId(), name: "Katsu Sando", price: 89, category: "Food" },
+  { id: nextSeedId(), name: "Chicken Katsu Sando", price: 79, category: "Food" },
+  { id: nextSeedId(), name: "Tamago Sando", price: 69, category: "Food" },
+  { id: nextSeedId(), name: "Ham Sandwich", price: 69, category: "Food" },
+  { id: nextSeedId(), name: "Ham & Cheese Sandwich", price: 79, category: "Food" },
+  { id: nextSeedId(), name: "Clubhouse Sandwich", price: 89, category: "Food" },
+  { id: nextSeedId(), name: "Tuna Sandwich", price: 79, category: "Food" },
+
+  // ---------------- CAKES & RICECAKES (Dessert) ----------------
+  { id: nextSeedId(), name: "Chocolate Cake", price: 149, category: "Dessert" },
+  { id: nextSeedId(), name: "Biscoff Cheesecake", price: 179, category: "Dessert" },
+  { id: nextSeedId(), name: "Blueberry Cheesecake", price: 169, category: "Dessert" },
+  { id: nextSeedId(), name: "Carrot Cake", price: 149, category: "Dessert" },
+  { id: nextSeedId(), name: "Tuna Onigiri", price: 99, category: "Dessert", variants: ["Original", "Spicy"] },
+  { id: nextSeedId(), name: "Kani Onigiri", price: 99, category: "Dessert", variants: ["Original", "Spicy"] },
+
+  // ---------------- COFFEE (Drinks) ----------------
+  // Same price ang Iced/Hot ng Americano kaya isang entry lang.
+  { id: nextSeedId(), name: "Americano", price: 79, category: "Drinks" },
+  { id: nextSeedId(), name: "Spanish Latte (Iced)", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "Spanish Latte (Hot)", price: 89, category: "Drinks" },
+  { id: nextSeedId(), name: "Cappucino (Iced)", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "Cappucino (Hot)", price: 89, category: "Drinks" },
+  { id: nextSeedId(), name: "Hazelnut (Iced)", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "Hazelnut (Hot)", price: 89, category: "Drinks" },
+  { id: nextSeedId(), name: "Mocha (Iced)", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "Mocha (Hot)", price: 89, category: "Drinks" },
+  { id: nextSeedId(), name: "White Macadamia (Iced)", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "White Macadamia (Hot)", price: 89, category: "Drinks" },
+  { id: nextSeedId(), name: "French Vanilla (Iced)", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "French Vanilla (Hot)", price: 89, category: "Drinks" },
+
+  // ---------------- MATCHA (Drinks) ----------------
+  { id: nextSeedId(), name: "Ube Matcha", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "Matcha Latte", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "Sea Salt Matcha", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "Cocoa Matcha", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "White Choco Matcha", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "Oreo Matcha", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "Strawberry Matcha", price: 99, category: "Drinks" },
+  { id: nextSeedId(), name: "Caramel Matcha", price: 99, category: "Drinks" },
+
+  // ---------------- SODA (Drinks) ----------------
+  { id: nextSeedId(), name: "Passion Fruit Soda", price: 79, category: "Drinks" },
+  { id: nextSeedId(), name: "Green Apple Soda", price: 79, category: "Drinks" },
+  { id: nextSeedId(), name: "Blueberry Soda", price: 79, category: "Drinks" },
+  { id: nextSeedId(), name: "Strawberry Soda", price: 79, category: "Drinks" },
+  { id: nextSeedId(), name: "Lychee Soda", price: 79, category: "Drinks" },
+];
+
+function loadOrdersFromLocalStorage(): OrderData[] {
+  try {
+    const raw = localStorage.getItem(ORDERS_STORAGE_KEY);
+    if (!raw) return [];
+    return JSON.parse(raw) as OrderData[];
+  } catch (err) {
+    console.error("Error reading orders from localStorage:", err);
+    return [];
+  }
+}
+
+function saveOrdersToLocalStorage(orders: OrderData[]) {
+  try {
+    localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(orders));
+  } catch (err) {
+    console.error("Error saving orders to localStorage:", err);
+  }
+}
+
+function loadProductsFromLocalStorage(): Product[] {
+  try {
+    const raw = localStorage.getItem(PRODUCTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Product[];
+    return parsed;
+  } catch (err) {
+    console.error("Error reading products from localStorage:", err);
+    return [];
+  }
+}
+
+function saveProductsToLocalStorage(products: Product[]) {
+  try {
+    localStorage.setItem(PRODUCTS_STORAGE_KEY, JSON.stringify(products));
+  } catch (err) {
+    console.error("Error saving products to localStorage:", err);
+  }
+}
+
+// Formats the full order history into a clean, readable plain-text summary
+function generateOrderSummaryText(orders: OrderData[]): string {
+  const lines: string[] = [];
+  const divider = "======================================";
+  const subDivider = "--------------------------------------";
+
+  lines.push(divider);
+  lines.push("        CAMPUS+ CAFE - ORDER SUMMARY");
+  lines.push(divider);
+  lines.push(`Generated: ${new Date().toLocaleString()}`);
+  lines.push(`Total Orders: ${orders.length}`);
+  lines.push(divider);
+  lines.push("");
+
+  orders.forEach((ord) => {
+    lines.push(`Order #: ${ord.orderNumber}`);
+    lines.push(`Name/Ticket: ${ord.ticketName}`);
+    lines.push(`Cashier: ${ord.cashier}`);
+    lines.push(`Date/Time: ${ord.timestamp}`);
+    lines.push(`Status: ${ord.status || "Completed"}`);
+    lines.push(subDivider);
+    lines.push("Items:");
+    ord.items.forEach((item) => {
+      const variantText = item.selectedVariant ? ` (${item.selectedVariant})` : "";
+      lines.push(`  ${item.quantity}x ${item.name}${variantText} - Php ${(item.price * item.quantity).toFixed(2)}`);
+    });
+    lines.push(subDivider);
+    lines.push(`Subtotal: Php ${ord.subtotal.toFixed(2)}`);
+    if (ord.discountAmount > 0) {
+      const discLabel =
+        ord.discountType === "pwd" ? "PWD Discount" : ord.discountType === "senior" ? "Senior Discount" : "Discount";
+      lines.push(`${discLabel}: -Php ${ord.discountAmount.toFixed(2)}`);
+      if (ord.customerName) lines.push(`Discount Customer Name: ${ord.customerName}`);
+      if (ord.idNumber) lines.push(`Discount ID Number: ${ord.idNumber}`);
+    } else {
+      lines.push("Discount: None");
+    }
+    lines.push(`TOTAL: Php ${ord.total.toFixed(2)}`);
+    lines.push(`Amount Paid: Php ${ord.amountPaid.toFixed(2)}`);
+    lines.push(`Change: Php ${ord.change.toFixed(2)}`);
+    lines.push(divider);
+    lines.push("");
+  });
+
+  const grandTotal = orders.filter((o) => o.status !== "Voided").reduce((sum, o) => sum + o.total, 0);
+  const voidedCount = orders.filter((o) => o.status === "Voided").length;
+
+  lines.push(`GRAND TOTAL SALES (excl. Voided): Php ${grandTotal.toFixed(2)}`);
+  lines.push(`Voided Orders: ${voidedCount}`);
+  lines.push(divider);
+
+  return lines.join("\n");
+}
+// ----------------------------------------------------------------------
+
 export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [usernameInput, setUsernameInput] = useState("");
   const [pinInput, setPinInput] = useState("");
-  
+
   const [currentUserRole, setCurrentUserRole] = useState<"accounting" | "cashier">("cashier");
   const [currentLoggedInName, setCurrentLoggedInName] = useState("");
 
@@ -55,7 +218,7 @@ export default function App() {
   const [customerName, setCustomerName] = useState("");
   const [idNumber, setIdNumber] = useState("");
   const [amountPaid, setAmountPaid] = useState("");
-  
+
   const [orderNumber, setOrderNumber] = useState(101);
   const [lastOrder, setLastOrder] = useState<OrderData | null>(null);
   const [orderHistory, setOrderHistory] = useState<OrderData[]>([]);
@@ -66,55 +229,65 @@ export default function App() {
 
   const [startingFund, setStartingFund] = useState<number>(1000);
 
-  // Fetch orders from Supabase on load and keep synced
-  const fetchOrders = async () => {
-    const { data, error } = await supabase
-      .from('orders')
-      .select('*')
-      .order('id', { ascending: false });
-
-    if (error) {
-      console.error('Error fetching orders:', error);
-    } else if (data) {
-      const formattedOrders: OrderData[] = data.map((row: any) => ({
-        orderNumber: row.order_number,
-        cashier: row.cashier,
-        timestamp: row.timestamp,
-        items: row.items,
-        subtotal: Number(row.subtotal),
-        vatAmount: Number(row.vat_amount || 0),
-        discountType: row.discount_type || "none",
-        discountAmount: Number(row.discount_amount),
-        total: Number(row.total),
-        ticketName: row.ticket_name,
-        customerName: row.customer_name || "",
-        idNumber: row.id_number || "",
-        amountPaid: Number(row.amount_paid),
-        change: Number(row.change),
-        status: row.status || "Completed"
-      }));
-      setOrderHistory(formattedOrders);
-      if (formattedOrders.length > 0) {
-        // Set next order number based on highest order number + 1
-        const maxOrderNum = Math.max(...formattedOrders.map(o => o.orderNumber));
-        setOrderNumber(maxOrderNum + 1);
-      }
+  // Load orders from localStorage (offline mode - replaces Supabase fetch)
+  const fetchOrders = () => {
+    const stored = loadOrdersFromLocalStorage();
+    // newest first, mirrors previous `.order('id', { ascending: false })` behavior
+    const sorted = [...stored].sort((a, b) => b.orderNumber - a.orderNumber);
+    setOrderHistory(sorted);
+    if (sorted.length > 0) {
+      const maxOrderNum = Math.max(...sorted.map((o) => o.orderNumber));
+      setOrderNumber(maxOrderNum + 1);
     }
   };
 
   useEffect(() => {
     fetchOrders();
+
+    // Seed default menu products on first run (walang laman pang localStorage).
+    const storedProducts = loadProductsFromLocalStorage();
+    if (storedProducts.length === 0) {
+      setProducts(DEFAULT_PRODUCTS);
+    } else {
+      setProducts(storedProducts);
+    }
   }, []);
+
+  // Persist products to localStorage every time the list changes (add/edit/delete)
+  useEffect(() => {
+    if (products.length > 0) {
+      saveProductsToLocalStorage(products);
+    }
+  }, [products]);
+
+  // Download the full order history as a clean, readable .txt file
+  const handleDownloadSummary = () => {
+    if (orderHistory.length === 0) {
+      alert("Wala pang orders na pwedeng i-download.");
+      return;
+    }
+    const text = generateOrderSummaryText(orderHistory);
+    const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const dateStr = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `campusplus_order_summary_${dateStr}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     if (usernameInput.toLowerCase() === "accounting" && pinInput === "admin123") {
       setCurrentUserRole("accounting");
       setCurrentLoggedInName("Head Accountant");
       setIsLoggedIn(true);
       setActiveTab("petty-cash");
-      fetchOrders(); // Refresh data for accounting view
+      fetchOrders();
       return;
     }
 
@@ -191,12 +364,12 @@ export default function App() {
   const numericAmountPaid = parseFloat(amountPaid) || 0;
   const change = numericAmountPaid - totalDue;
 
-  // Real-time sales calculation from database order history
+  // Real-time sales calculation from local order history
   const automaticTotalSales = orderHistory
     .filter((ord) => ord.status !== "Voided")
     .reduce((sum, ord) => sum + ord.total, 0);
 
-  const handleCheckout = async () => {
+  const handleCheckout = () => {
     if (cart.length === 0) return;
     if (!ticketName.trim()) {
       alert("Please enter a name for the order / ticket.");
@@ -229,35 +402,12 @@ export default function App() {
       status: "Completed",
     };
 
-    // Save to Supabase Database
-    const { error } = await supabase.from('orders').insert([
-      {
-        order_number: newOrder.orderNumber,
-        cashier: newOrder.cashier,
-        timestamp: newOrder.timestamp,
-        items: newOrder.items,
-        subtotal: newOrder.subtotal,
-        vat_amount: newOrder.vatAmount,
-        discount_type: newOrder.discountType,
-        discount_amount: newOrder.discountAmount,
-        total: newOrder.total,
-        ticket_name: newOrder.ticketName,
-        customer_name: newOrder.customerName,
-        id_number: newOrder.idNumber,
-        amount_paid: newOrder.amountPaid,
-        change: newOrder.change,
-        status: newOrder.status
-      }
-    ]);
-
-    if (error) {
-      console.error('Error saving order to Supabase:', error);
-      alert('Failed to save order to database. Please check connection.');
-      return;
-    }
+    // Save to localStorage (offline mode - replaces Supabase insert)
+    const updatedOrders = [newOrder, ...orderHistory];
+    saveOrdersToLocalStorage(updatedOrders);
 
     setLastOrder(newOrder);
-    await fetchOrders(); // Refresh order history from DB
+    fetchOrders(); // Refresh order history from localStorage
 
     setTimeout(() => {
       window.print();
@@ -282,7 +432,8 @@ export default function App() {
         <div className="bg-gray-800 p-8 rounded-xl shadow-2xl w-full max-w-md border border-gray-700 space-y-4">
           <h1 className="text-2xl font-bold text-white text-center">Campus+ POS Login</h1>
           <p className="text-xs text-gray-400 text-center">Mag-log in gamit ang Cashier account o Accounting account.</p>
-          
+          <p className="text-[10px] text-yellow-400 text-center">⚠ Running in OFFLINE / LOCAL mode (data saved on this device only)</p>
+
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-gray-300 mb-1">Username</label>
@@ -330,7 +481,21 @@ export default function App() {
           body * { visibility: hidden; }
           .print-container, .print-container * { visibility: visible; }
           .print-container { display: block; position: absolute; left: 0; top: 0; width: 58mm; background: white; color: black; }
-          .receipt-section { padding-bottom: 35mm; page-break-after: always; }
+          .receipt-section {
+            padding-top: 15mm;
+            padding-bottom: 70mm;
+            margin-bottom: 15mm;
+            page-break-after: always;
+          }
+          .receipt-section:first-child { padding-top: 0; }
+          .cut-line {
+            text-align: center;
+            font-size: 9px;
+            letter-spacing: 2px;
+            margin-top: 6mm;
+            padding-top: 4mm;
+            border-top: 1px dashed black;
+          }
         }
       `}</style>
 
@@ -387,6 +552,7 @@ export default function App() {
                   <span>₱{lastOrder.change.toFixed(2)}</span>
                 </div>
               </div>
+              <p className="cut-line">✂ - - - - - - - CUT HERE - - - - - - - ✂</p>
             </div>
 
             {/* 2. KITCHEN COPY */}
@@ -408,6 +574,7 @@ export default function App() {
                   </div>
                 ))}
               </div>
+              <p className="cut-line">✂ - - - - - - - CUT HERE - - - - - - - ✂</p>
             </div>
 
             {/* 3. FOR SERVING COPY */}
@@ -415,7 +582,7 @@ export default function App() {
               <div className="text-center font-bold border-b border-black pb-2">
                 <p className="text-sm">CAMPUS+ CAFE</p>
                 <p className="text-xs font-bold">*** FOR SERVING / CLAIMING ***</p>
-                
+
                 <div className="my-2 p-1 border border-black">
                   <p className="text-[10px] uppercase">Order Number</p>
                   <p className="text-3xl font-black">#{lastOrder.orderNumber}</p>
@@ -425,7 +592,7 @@ export default function App() {
                   Name: <span className="font-bold underline">{lastOrder.ticketName}</span>
                 </p>
               </div>
-              
+
               <div className="space-y-1 pt-1">
                 {lastOrder.items.map((item, idx) => (
                   <div key={idx} className="flex justify-between text-xs">
@@ -441,7 +608,7 @@ export default function App() {
       {/* Header Tabs */}
       <header className="bg-gray-800 border-b border-gray-700 px-6 py-4 flex justify-between items-center shadow-md">
         <div className="flex items-center gap-6">
-          <h1 className="text-xl font-bold text-white">☕ Campus+ POS</h1>
+          <h1 className="text-xl font-bold text-white">☕ Campus+ POS <span className="text-[10px] text-yellow-400 font-normal align-middle">(OFFLINE MODE)</span></h1>
           <nav className="flex gap-2">
             {currentUserRole === "cashier" && (
               <>
@@ -619,9 +786,18 @@ export default function App() {
         </div>
       ) : activeTab === "history" ? (
         <div className="flex-1 p-6 max-w-5xl mx-auto w-full">
-          <h2 className="text-xl font-bold mb-4 text-white">Order History (Database Sync)</h2>
+          <div className="flex justify-between items-center mb-4">
+            <h2 className="text-xl font-bold text-white">Order History (Local / Offline)</h2>
+            <button
+              onClick={handleDownloadSummary}
+              disabled={orderHistory.length === 0}
+              className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-700 disabled:text-gray-500 text-white text-xs font-bold px-4 py-2 rounded transition shadow"
+            >
+              ⬇ Download Order Summary (.txt)
+            </button>
+          </div>
           {orderHistory.length === 0 ? (
-            <p className="text-gray-400 text-sm italic">Wala pang naitalang benta sa database.</p>
+            <p className="text-gray-400 text-sm italic">Wala pang naitalang benta sa local storage.</p>
           ) : (
             orderHistory.map((ord) => (
               <div key={ord.orderNumber} className="bg-gray-800 border border-gray-700 rounded-xl p-4 flex justify-between items-center mb-3">
